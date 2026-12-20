@@ -171,8 +171,7 @@ fn run_block(strm: &mut Deflater, slot: &mut Slot, out_size: usize) {
 }
 
 /// Deflate one block with zopfli. A block before the last ends on the marker pair rather than
-/// the end of the stream, which zopfli has no call for until zopfli-rs/zopfli#91, so the empty
-/// final block it ends with is rewritten.
+/// the end of the stream, flush_finish writing the first empty stored block.
 #[cfg(feature = "zopfli")]
 fn zopfli_block(input: &[u8], last: bool) -> io::Result<Vec<u8>> {
     let mut enc = DeflateEncoder::new(Options::default(), BlockType::Dynamic, Vec::new());
@@ -181,31 +180,8 @@ fn zopfli_block(input: &[u8], last: bool) -> io::Result<Vec<u8>> {
     if last {
         return enc.finish();
     }
-    // Any write pushes the pending input out as non-final blocks, so finish only adds an empty
-    // final block, which zopfli writes fixed, as 1 10 0000000, padded with zeros.
-    let _ = enc.write(&[])?;
-    let mut out = enc.finish()?;
-
-    // Its btype low bit is the highest bit set, and BFINAL the bit below it where the block
-    // starts. Anything else at the end is not that block.
-    let top = out
-        .iter()
-        .rposition(|&b| b != 0)
-        .map(|at| at * 8 + 7 - out[at].leading_zeros() as usize);
-    let Some(start) = top.and_then(|top| top.checked_sub(1)) else {
-        return Err(io::Error::other("zopfli wrote no final block"));
-    };
-    if !(10..18).contains(&(out.len() * 8 - start)) || out[start / 8] & (1 << (start % 8)) == 0 {
-        return Err(io::Error::other("zopfli ended on an unexpected block"));
-    }
-    out.truncate(start / 8 + 1);
-    out[start / 8] &= (1 << (start % 8)) - 1;
-
-    // In its place the marker pair, two empty stored blocks, the first padded to a byte.
-    if start % 8 > 5 {
-        out.push(0); // its 3 bit header spills into the next byte
-    }
-    out.extend_from_slice(&[0, 0, 0xff, 0xff, 0, 0, 0, 0xff, 0xff]);
+    let mut out = enc.flush_finish()?;
+    out.extend_from_slice(&[0, 0, 0, 0xff, 0xff]); // the second marker makes it a boundary
     Ok(out)
 }
 
