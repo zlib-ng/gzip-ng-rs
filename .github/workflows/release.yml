@@ -87,6 +87,8 @@ jobs:
             os: ubuntu-24.04
             target: powerpc64le-unknown-linux-gnu
             gnu: powerpc64le-linux-gnu
+            # The linker keeps std's unused process code here, needing glibc 2.39 unless LTO drops it.
+            lto: thin
 
           - name: Ubuntu RISC-V 64
             os: ubuntu-24.04
@@ -116,6 +118,8 @@ jobs:
             target: i686-pc-windows-msvc
 
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto || 'false' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
